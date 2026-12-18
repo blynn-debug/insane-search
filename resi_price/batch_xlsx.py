@@ -152,10 +152,13 @@ def _fill(ws, items, state, tank, sums, all_cols, all_creditors, case):
         c.font, c.fill, c.border, c.alignment = copy(hdr.font), copy(hdr.fill), copy(hdr.border), copy(hdr.alignment)
     txt_style, num_style = copy(ws.cell(2, 2)._style), copy(ws.cell(2, 8)._style)      # 본문 서식은 원본 열 것을 그대로 쓴다
 
-    # 사건번호 순으로 재정렬(경매: 연도·번호, 공매: 관리번호). 같은 물건 안의 원래 순서는 유지한다
+    # 사건번호 → 물건번호 순으로 재정렬(경매: 연도·번호·(물건번호), 공매: 관리번호의 숫자 마디 순). 같은 물건 안의 원래 순서는 유지한다
     def case_key(v):
-        m = re.match(r"\s*(\d{4})타경(\d+)", str(v or ""))
-        return (0, int(m.group(1)), int(m.group(2)), "") if m else (1, 0, 0, str(v or ""))
+        v = str(v or "")
+        m = re.match(r"\s*(\d{4})타경(\d+)(?:\((\d+)\))?", v)
+        if m:
+            return (0, int(m.group(1)), int(m.group(2)), int(m.group(3) or 0), ())
+        return (1, 0, 0, 0, tuple(int(x) for x in re.findall(r"\d+", v)))
 
     data = [[ws.cell(r, c).value for c in range(1, c0)] for r in range(2, nrow0 + 1)]
     n_all = len(data)

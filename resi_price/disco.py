@@ -1,5 +1,5 @@
 """디스코(disco.re) 무로그인: 필지 uuid, 건물 요약(준공·유형), 매매 실거래 전건, 호수→전용면적."""
-import re, time
+import os, re, time
 from . import net
 
 _H = {"X-Requested-With": "XMLHttpRequest", "Referer": "https://disco.re/", "Origin": "https://disco.re"}
@@ -84,3 +84,41 @@ def unit_area(pnu, ho, dong=None, floor=None):
     if len({h["area"] for h in hits}) > 1:
         return {"ambiguous": hits}
     return hits[0]
+
+
+_CDIR = os.path.join(net.CACHE, "disco")
+
+
+def recent_lots(code):
+    """법정동(10자리)의 최근 약 6주 거래 필지 목록 — 주변 필지를 중립적으로 열거하는 유일한 경로. 하루 캐시.
+    [{pnu, uuid, lat, lng, name, address, type}]"""
+    path = os.path.join(_CDIR, "recent", code + ".json")
+    j = net.load(path)
+    if j and j["date"] == net.today().isoformat():
+        return j["lots"]
+    lots, off = {}, 0
+    while True:
+        d = _get("/detail/get_recent_real_price/", code=code, address="", type="all", limit=100, offset=off)
+        items = d.get("data") or []
+        for i in items:
+            if i.get("pnu") and i.get("lat") and i.get("uuid"):
+                lots[str(i["pnu"])] = {"pnu": str(i["pnu"]), "uuid": i["uuid"], "lat": float(i["lat"]), "lng": float(i["lng"]),
+                                       "name": i.get("name") or "", "address": i.get("address") or "", "type": i.get("type")}
+        if not d.get("has_more") or not items or off > 3000:
+            break
+        off += len(items)
+    out = list(lots.values())
+    net.save(path, {"date": net.today().isoformat(), "lots": out})
+    return out
+
+
+def lot_sales(pnu, uuid):
+    """필지 매매 실거래 + 준공연도. 14일 캐시(주변 대체용 — 여러 물건이 같은 필지를 공유한다)."""
+    path = os.path.join(_CDIR, "lots", pnu[:5], pnu + ".json")
+    j = net.load(path)
+    if j and (net.today() - __import__("datetime").date.fromisoformat(j["date"])).days < 14:
+        return j
+    sh = short(pnu)
+    j = {"date": net.today().isoformat(), "yr": int(str(sh.get("const_year") or "0")[:4] or 0), "sales": sales(uuid)}
+    net.save(path, j)
+    return j

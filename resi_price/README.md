@@ -21,6 +21,29 @@ py -3.14 -X utf8 -m resi_price.batch_xlsx "C:\경로\목록.xlsx" --sido 서울 
 옵션: `--kind 빌라|아파트|오피스텔` `--radius 2000` `--years 2` `--ho` `--dong` `--json`
 파이썬에서는 `from resi_price import estimate; estimate("주소", area=29.4)`.
 
+## 모듈
+
+| 파일 | 역할 |
+|---|---|
+| `disco.py` | 디스코: 필지 실거래 전건·준공·전유부 면적, 동별 최근거래 필지 열거(`recent_lots`), 필지 실거래 캐시(`lot_sales`) |
+| `molit.py` | 국토부 자료제공 CSV: 시군구×유형 1년 구간 다운로드·캐시, 일일 한도 감지 |
+| `tank.py` | 탱크옥션: 시도×용도 최근 3년 낙찰 건(좌표 포함) 캐시, 동일 지번 우선 → 반경 1km 낙찰가율 |
+| `geo.py` | 주소 파싱, 카카오 지오코딩(PNU), 반경에 걸치는 법정동·시군구 |
+| `estimate.py` | 실거래가 판정(아래 순서). `SOURCE="disco"` 면 국토부 없이 디스코만 사용 |
+| `batch_xlsx.py` | 엑셀 '근저당 상세' 시트에 유형·감정가·면적·실거래가 추정·낙찰가율·근저당 합계를 한 행으로 통합 |
+
+국토부 한도가 찼을 때는 `--source disco` 로 이어 돌린다. 디스코 주변 대체는 "최근 6주 안에 거래가 있었던 필지" 중
+가까운 40곳의 2년 매매만 보므로 표본이 국토부 전수보다 적고 직거래 구분이 없다(방식에 `주변(디스코)` 로 표시).
+
+낙찰가율(`tank.py`)은 tank-watch 의 로그인 세션을 쓴다(`TANK_WATCH_DIR`). 같은 지번의 다른 층·호 낙찰이 있으면 그것만으로,
+없으면 반경 1km 같은 용도(집합건물은 같은 룸 구분·전용 ±20% 우선)로 낸다. 지분매각은 제외.
+
+```powershell
+py -3.14 -X utf8 -m resi_price.tank "C:\경로\목록.xlsx" --sido 서울 경기        # 낙찰 통계 계산
+py -3.14 -X utf8 -m resi_price.batch_xlsx "C:\경로\목록.xlsx" --source disco   # 실거래가(디스코만) + 엑셀 쓰기
+py -3.14 -X utf8 -m resi_price.batch_xlsx "C:\경로\목록.xlsx" --write-only     # 엑셀만 다시 쓰기
+```
+
 ## 판정 순서
 
 | 단계 | 조건 | 값 | 신뢰 |

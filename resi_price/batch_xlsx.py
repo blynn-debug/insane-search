@@ -15,7 +15,11 @@ from . import net, molit
 from .estimate import estimate, room_class
 
 sys.stdout.reconfigure(encoding="utf-8")
-HEAD = ["전용면적(㎡)", "룸구분", "실거래가 추정(원)", "추정 방식", "신뢰", "근거건수", "최근거래일", "추정 비고"]
+HEAD = ["주거유형", "감정가(원)", "전용면적(㎡)", "룸구분", "실거래가 추정(원)", "추정 방식", "신뢰", "근거건수", "최근거래일", "추정 비고",
+        "낙찰 근거(3년)", "낙찰 사례수", "낙찰가율 중앙값(%)", "낙찰가율 범위(%)", "낙찰가 환산(원)", "최근 낙찰일", "동일 지번 낙찰 내역",
+        "앞선 근저당 합계(원)", "대상 포함 합계(원)"]
+WIDTH = [14, 15, 11, 8, 16, 24, 6, 9, 12, 40, 20, 10, 12, 14, 16, 12, 50, 16, 16]
+MONEY = {1, 4, 14, 17, 18}
 
 
 def kind_of(t):
@@ -50,7 +54,7 @@ def load_items(wb, sidos):
         key = "%s|%s" % (r[0], r[1])
         area, share = area_of(r[3])
         kind = kind_of(r[2])
-        it = {"addr": r[1], "typ": r[2], "area": area, "share": share, "kind": kind, "skip": None}
+        it = {"addr": r[1], "typ": r[2], "area": area, "share": share, "kind": kind, "skip": None, "apsl": r[4]}
         if r[1].split()[0][:2] not in sidos:
             it["skip"] = "대상 외(%s만 산정)" % "·".join(sidos)
         elif kind is None:
@@ -88,12 +92,16 @@ def run(items, state, state_path):
 def write(src, items, state, sheet="근저당 상세"):
     wb = openpyxl.load_workbook(src)
     ws = wb[sheet]
+    tank = net.load(os.path.join(net.CACHE, "batch", os.path.splitext(os.path.basename(src))[0] + "_tank.json"), {})
+    sums = {}                                  # '대상별 합계' 시트: (사건, 주소, 등기구분, 근저당권자, 등기순번) → (앞선 합계, 대상 포함 합계)
+    for r in list(wb["대상별 합계"].iter_rows(values_only=True))[1:]:
+        sums[(r[0], r[1], r[2], r[3], r[4])] = (r[7], r[8])
     c0 = ws.max_column + 1
     hdr = ws.cell(1, 2)
     for i, h in enumerate(HEAD):
         c = ws.cell(1, c0 + i, h)
         c.font, c.fill, c.border, c.alignment = copy(hdr.font), copy(hdr.fill), copy(hdr.border), copy(hdr.alignment)
-        ws.column_dimensions[c.column_letter].width = [12, 8, 16, 24, 6, 9, 12, 46][i]
+        ws.column_dimensions[c.column_letter].width = WIDTH[i]
     dist = Counter()
     for row in range(2, ws.max_row + 1):
         key = "%s|%s" % (ws.cell(row, 1).value, ws.cell(row, 2).value)
@@ -114,16 +122,24 @@ def write(src, items, state, sheet="근저당 상세"):
             method, notes = "산정 실패", [s["error"]]
         else:
             method = s["method"] + ("" if s.get("final") else " (잠정)")
-        vals = [area, room_class(area) if area else None, s["price"] * 10000 if s.get("price") else None, method, s.get("conf") if s.get("price") else None,
+        t = (tank.get(key) or {}).get("stat") or {}
+        sm = sums.get((ws.cell(row, 1).value, ws.cell(row, 2).value, ws.cell(row, 3).value, ws.cell(row, 6).value, ws.cell(row, 5).value)) or (None, None)
+        tk = [None] * 7
+        if t.get("n"):
+            tk = ["%s%s" % (t["basis"], "" if t["basis"] == "동일 지번" else " 1km"), t["n"], t["rate"], "%s~%s" % (t["rate_lo"], t["rate_hi"]),
+                  t.get("amt"), t["latest"], " / ".join(t.get("same") or []) or None]
+        elif key in tank:
+            tk[0] = t.get("basis") or "1km 내 낙찰 사례 없음"
+        vals = [it["typ"], it["apsl"], area, room_class(area) if area else None, s["price"] * 10000 if s.get("price") else None, method, s.get("conf") if s.get("price") else None,
                 s.get("n") if s.get("price") else None, ("%s-%s-%s" % (s["latest"][:4], s["latest"][4:6], s["latest"][6:])) if s.get("latest") and s.get("price") else None,
-                " / ".join(notes) or None]
+                " / ".join(notes) or None] + tk + list(sm)
         for i, v in enumerate(vals):
             c = ws.cell(row, c0 + i, v)
-            if i == 2 and v:
+            if i in MONEY and v:
                 c.number_format = "#,##0"
-            if i == 7:
+            if i in (9, 16):
                 c.alignment = Alignment(wrap_text=False)
-        dist[re.sub(r"\(.*|\d+m.*", "", method).strip()] += 1
+        dist[re.sub(r"\d+m.*| \(잠정\)|\(.*\)$|\(면적.*", "", method).strip()] += 1
     out = os.path.splitext(src)[0] + "_실거래가추정.xlsx"
     wb.save(out)
     print("\n방식 분포(근저당 상세 행 기준):")
@@ -137,7 +153,9 @@ def main():
     ap.add_argument("xlsx")
     ap.add_argument("--sido", nargs="+", default=["서울", "경기"])
     ap.add_argument("--write-only", action="store_true")
+    ap.add_argument("--source", choices=["molit", "disco"], default="molit", help="disco = 국토부 없이 디스코만(일일 한도 회피)")
     a = ap.parse_args()
+    sys.modules["resi_price.estimate"].SOURCE = a.source      # 패키지 속성 estimate 는 함수라 모듈은 sys.modules 로 잡는다
     molit.OPEN_TTL = 14                    # 여러 날에 걸쳐 도는 배치: 진행 중 구간을 매일 다시 받지 않는다
     state_path = os.path.join(net.CACHE, "batch", os.path.splitext(os.path.basename(a.xlsx))[0] + ".json")
     state = net.load(state_path, {})

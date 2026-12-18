@@ -5,6 +5,8 @@ from . import net, geo, disco, molit
 
 TYPE_NM = {2: "연립다세대", 3: "아파트", 4: "오피스텔"}
 KIND = {"빌라": 2, "연립": 2, "다세대": 2, "연립다세대": 2, "아파트": 3, "오피스텔": 4}
+SOURCE = "molit"      # "disco" 면 국토부를 쓰지 않는다(일일 한도 회피). 주변 대체도 디스코 필지 실거래로 한다
+DISCO_LOTS = 40       # 디스코 주변 대체에서 조회할 가까운 필지 수 상한
 STAGES = [(500, 5), (1000, 5), (1000, 10), (2000, 5), (2000, 10), (2000, None)]   # (반경 m, 연식 ±년)
 
 
@@ -59,6 +61,8 @@ def _same_building(g, raw, short, typ, cutoff, notes):
         ds = [t for t in ds if t["type"] == typ]
     for t in ds:
         merged[(t["ymd"], round(t["ex"], 1), t["floor"], t["amt"])] = dict(t)
+    if SOURCE == "disco":
+        return sorted(merged.values(), key=lambda t: t["ymd"], reverse=True)
     try:
         rows = molit.window_rows(g["b_code"][:5], molit.CAT[typ], cutoff)
         jb = "%d-%d" % (g["main"], g["sub"]) if g["sub"] else str(g["main"])
@@ -91,7 +95,38 @@ def _nearby(g, typ, area, build_yr, cutoff, radius, notes):
     jb = "%d-%d" % (g["main"], g["sub"]) if g["sub"] else str(g["main"])
     rows_by_sgg, memo = {}, {}
 
+    def within_disco(ring):
+        """동별 최근거래 필지 중 같은 유형·가까운 순 DISCO_LOTS 개의 2년 매매를 모은다(반경과 무관하게 한 번만)."""
+        if "all" not in memo:
+            lots = {}
+            for code in geo.dongs_within(g["lat"], g["lng"], min(radius, 1200)):
+                try:
+                    for l in disco.recent_lots(code):
+                        if l["type"] == typ and l["pnu"] != g["pnu"]:
+                            l = dict(l, dist=round(geo.hav(g["lat"], g["lng"], l["lat"], l["lng"])))
+                            if l["dist"] <= radius:
+                                lots[l["pnu"]] = l
+                except Exception as e:
+                    notes.append("디스코 동별 목록 실패: %s" % str(e)[:60])
+            out = []
+            for l in sorted(lots.values(), key=lambda l: l["dist"])[:DISCO_LOTS]:
+                try:
+                    j = disco.lot_sales(l["pnu"], l["uuid"])
+                except Exception:
+                    continue
+                for t in j["sales"]:
+                    if t["cancel"] or t["ymd"] < cutoff or t["type"] != typ:
+                        continue
+                    if room_class(t["ex"]) == rc and area * 0.8 <= t["ex"] <= area * 1.2:
+                        a_ = l["address"].split()
+                        out.append({"region": " ".join(a_[:-1]), "jb": a_[-1] if a_ else "", "name": l["name"], "ex": t["ex"], "ymd": t["ymd"],
+                                    "amt": t["amt"], "floor": t["floor"], "yr": j["yr"], "deal": "", "dist": l["dist"]})
+            memo["all"] = out
+        return [r for r in memo["all"] if r["dist"] <= ring]
+
     def within(ring):
+        if SOURCE == "disco":
+            return within_disco(ring)
         if ring in memo:
             return memo[ring]
         for sgg in geo.sggs_within(g["lat"], g["lng"], ring):
@@ -258,7 +293,7 @@ def _estimate(res, address, area, kind, radius, years, ho, dong):
     if comps:
         units = [c["amt"] / c["ex"] for c in comps]
         conf = "중" if len(comps) >= 5 and ring <= 1000 and tol == 5 else "하"
-        res.update(price=int(round(statistics.median(units) * area)), method="주변 %dm·%s" % (ring, "연식±%d년" % tol if tol else "연식 무관"),
+        res.update(price=int(round(statistics.median(units) * area)), method="주변%s %dm·%s" % ("(디스코)" if SOURCE == "disco" else "", ring, "연식±%d년" % tol if tol else "연식 무관"),
                    conf=conf, n=len(comps), latest=max(c["ymd"] for c in comps),
                    lo=int(round(_pct(units, .25) * area)), hi=int(round(_pct(units, .75) * area)),
                    comps=sorted(comps, key=lambda c: c["dist"])[:15])

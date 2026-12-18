@@ -76,8 +76,8 @@ def geocode(query):
             "main": int(ad["main_address_no"]), "sub": int(ad.get("sub_address_no") or 0), "n": len(docs)}
 
 
-def sggs_within(lat, lng, radius):
-    """중심+반경 원 위 16점의 법정동 코드로 반경에 걸치는 시군구(5자리)를 구한다. 중심 시군구가 첫 번째."""
+def dongs_within(lat, lng, radius):
+    """중심+반경 원 위 16점의 법정동 코드(10자리). 중심 동이 첫 번째."""
     pts = [(lat, lng)]
     for r in (radius, radius / 2):
         for k in range(8):
@@ -91,9 +91,14 @@ def sggs_within(lat, lng, radius):
         except Exception:
             continue
         for d in j.get("documents", []):
-            if d.get("region_type") == "B" and d["code"][:5] not in out:
-                out.append(d["code"][:5])
+            if d.get("region_type") == "B" and d["code"] not in out:
+                out.append(d["code"])
     return out
+
+
+def sggs_within(lat, lng, radius):
+    """반경에 걸치는 시군구(5자리). 중심 시군구가 첫 번째."""
+    return list(dict.fromkeys(c[:5] for c in dongs_within(lat, lng, radius)))
 
 
 def geocode_lots(keys):

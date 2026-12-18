@@ -120,18 +120,32 @@ FINAL_WIDTH = {"사건번호·관리번호": 16.25, "주소": 53.5, "표시 순�
                "앞선 근저당 합계(원)": 16, "대상 포함 합계(원)": 16}      # 모범양식(서울경기_주거용_최종자체수정.xlsx) 너비
 # 근저당권자 이름에 이 말이 들어가면 그 행은 뺀다(금융·공공·대부·유동화 계열)
 EXCLUDE_CREDITOR = ["대부", "새마을금고", "농협", "수협", "신협", "은행", "한국자산관리공사", "스탠다드", "캐피탈", "신탁",
-                    "소상공인자영업자새출발기금", "파이낸셜", "산림조합", "리드코프", "보험", "축협", "유동화", "한국주택금융공사", "신용보증", "상호신용금고", "재단법인"]
+                    "소상공인자영업자새출발기금", "파이낸셜", "산림조합", "리드코프", "보험", "축협", "유동화", "한국주택금융공사", "신용보증", "상호신용금고", "재단법인", "주택도시보증공사"]
 
 
-def write(src, items, state, sheet="근저당 상세", suffix="_실거래가추정", all_cols=False, all_creditors=False, case="전체"):
+def write(src, items, state, sheet="근저당 상세", suffix="_실거래가추정", all_cols=False, all_creditors=False, case="분리"):
+    """case: '분리'(기본) = 한 파일에 경매 시트와 공매 시트를 따로 / '경매'·'공매' = 그것만 / '전체' = 한 시트에 이어서."""
     wb = openpyxl.load_workbook(src)
     ws = wb[sheet]
     tank = net.load(os.path.join(net.CACHE, "batch", os.path.splitext(os.path.basename(src))[0] + "_tank.json"), {})
     sums = {}                                  # '대상별 합계' 시트: (사건, 주소, 등기구분, 근저당권자, 등기순번) → (앞선 합계, 대상 포함 합계)
     for r in list(wb["대상별 합계"].iter_rows(values_only=True))[1:]:
         sums[(r[0], r[1], r[2], r[3], r[4])] = (r[7], r[8])
-    c0 = ws.max_column + 1
+    if case == "분리":
+        ws2 = wb.copy_worksheet(ws)             # 가공 전 원본을 복사해 공매 시트로 쓴다
+        for w, cs in ((ws, "경매"), (ws2, "공매")):
+            _fill(w, items, state, tank, sums, all_cols, all_creditors, cs)
+            w.title = "%s(%s)" % (sheet, cs)
+    else:
+        _fill(ws, items, state, tank, sums, all_cols, all_creditors, case)
+    out = os.path.splitext(src)[0] + suffix + ".xlsx"
+    wb.save(out)
+    return out
+
+
+def _fill(ws, items, state, tank, sums, all_cols, all_creditors, case):
     nrow0 = ws.max_row
+    c0 = ws.max_column + 1
     hdr = ws.cell(1, 2)
     for i, h in enumerate(HEAD):
         c = ws.cell(1, c0 + i, h)
@@ -233,12 +247,9 @@ def write(src, items, state, sheet="근저당 상세", suffix="_실거래가추�
         ws.sheet_view.pane.topLeftCell = "A2"
     for sel in ws.sheet_view.selection:
         sel.activeCell, sel.sqref = "A2", "A2"
-    out = os.path.splitext(src)[0] + suffix + ".xlsx"
-    wb.save(out)
-    print("\n방식 분포(근저당 상세 행 기준):")
+    print("방식 분포(%s, 근저당 상세 행 기준):" % case)
     for k, v in dist.most_common():
         print("  %6d  %s" % (v, k))
-    return out
 
 
 def main():
@@ -248,7 +259,7 @@ def main():
     ap.add_argument("--write-only", action="store_true")
     ap.add_argument("--all-cols", action="store_true", help="방식·신뢰·비고 등 숨긴 열까지 모두 남긴다")
     ap.add_argument("--all-creditors", action="store_true", help="금융·공공·대부 근저당권자 행도 남긴다")
-    ap.add_argument("--case", choices=["전체", "경매", "공매"], default="전체", help="경매(타경)만 / 공매만 / 전체")
+    ap.add_argument("--case", choices=["분리", "전체", "경매", "공매"], default="분리", help="분리 = 한 파일에 경매·공매 시트 따로(기본) / 전체 = 한 시트 / 경매·공매 = 그것만")
     ap.add_argument("--suffix", default="_실거래가추정", help="결과 파일명 접미사")
     ap.add_argument("--shard", default="0/1", help="i/n — 남은 물건을 n등분해 i번째만(프로세스 여러 개로 나눠 돌릴 때)")
     ap.add_argument("--source", choices=["molit", "disco"], default="molit", help="disco = 국토부 없이 디스코만(일일 한도 회피)")

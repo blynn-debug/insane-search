@@ -95,13 +95,15 @@ def _key(a):
     return re.sub(r"\s+", "", re.sub(r"^(서울|경기|인천|부산|대구|광주|대전|울산|세종|강원|충북|충남|전북|전남|경북|경남|제주)\S*", r"\1", a or ""))
 
 
-def nearby(sido, group, lat, lng, area=None, pnu=None, addr=None, radius=1000, years=3):
+def nearby(sido, group, lat, lng, area=None, pnu=None, addr=None, radius=1000, years=3, own_case=None):
     """낙찰 사례 통계. ① 같은 지번(다른 층·호 포함) 낙찰이 있으면 그것만으로 낸다.
     ② 없으면 반경 안 같은 용도 — 집합건물은 같은 룸 구분·전용 ±20% 우선, 3건 미만이면 용도 전체."""
     box = radius / 111320 * 1.3
     cand = []
     for r in sold(sido, group, years):
         if abs(r["lat"] - lat) > box or abs(r["lng"] - lng) > box * 1.4:
+            continue
+        if not 0.1 <= r["sucb"] / r["apsl"] <= 2:        # 낙찰가율 10% 미만·200% 초과는 입력 오류·특수물건으로 보고 제외
             continue
         d = geo.hav(lat, lng, r["lat"], r["lng"])
         if d <= radius:
@@ -124,7 +126,7 @@ def nearby(sido, group, lat, lng, area=None, pnu=None, addr=None, radius=1000, y
     if area and basis != "같은 용도 전체" and group in ("아파트", "빌라", "오피스텔") and all(r["ex"] for r in use):
         res["amt"] = int(round(statistics.median(r["sucb"] / r["ex"] for r in use) * area))
     if same:
-        res["same"] = ["%s %s %.1f㎡ 낙찰 %s원(%.0f%%)" % (r["dt"], r["case"], r["ex"], format(r["sucb"], ","), r["sucb"] / r["apsl"] * 100) for r in same[:3]]
+        res["same"] = ["%s %s%s %.1f㎡ 낙찰 %s원(%.0f%%)" % (r["dt"], r["case"], "(본건)" if r["case"] == own_case else "", r["ex"], format(r["sucb"], ","), r["sucb"] / r["apsl"] * 100) for r in same[:3]]
         res["same_n"] = len(same)
     return res
 
@@ -137,24 +139,32 @@ def main():
     ap.add_argument("xlsx")
     ap.add_argument("--sido", nargs="+", default=["서울", "경기"])
     a = ap.parse_args()
+    if a.sido == ["전국"]:
+        a.sido = geo.SIDOS
     items = load_items(openpyxl.load_workbook(a.xlsx, read_only=True), a.sido)
     path = os.path.join(net.CACHE, "batch", os.path.splitext(os.path.basename(a.xlsx))[0] + "_tank.json")
     st = net.load(path, {})
-    todo = [(k, it) for k, it in items.items() if it["addr"].split()[0][:2] in a.sido]
+    todo = [(k, it) for k, it in items.items() if geo.sido_of(it["addr"]) in a.sido]
     print("대상 %d건" % len(todo), Counter(group_of(it["typ"]) for _, it in todo).most_common(), flush=True)
     for n, (k, it) in enumerate(todo):
         rec = st.get(k) or {}
-        if rec.get("date") == net.today().isoformat() and rec.get("v") == 2:
+        if rec.get("date") == net.today().isoformat() and rec.get("v") == 4:
             continue
         grp = group_of(it["typ"])
-        if "lat" not in rec:
-            g = geo.geocode(geo.parse_address(it["addr"])["query"])
+        if "lat" not in rec or (rec.get("lat") and "addr" not in rec):
+            g = None
+            for _ in range(3):
+                try:
+                    g = geo.geocode(geo.parse_address(it["addr"])["query"])
+                    break
+                except Exception:
+                    time.sleep(2)
             rec.update(lat=g["lat"], lng=g["lng"], pnu=g["pnu"], addr=g["addr"]) if g else rec.update(lat=None)
         if not grp or not rec.get("lat"):
             rec.update(date=net.today().isoformat(), stat={"n": 0, "basis": "용도 미분류" if not grp else "좌표 없음"})
         else:
-            rec.update(date=net.today().isoformat(), stat=nearby(it["addr"].split()[0][:2], grp, rec["lat"], rec["lng"], it["area"], rec.get("pnu"), rec.get("addr")))
-        rec["v"] = 2
+            rec.update(date=net.today().isoformat(), stat=nearby(geo.sido_of(it["addr"]), grp, rec["lat"], rec["lng"], it["area"], rec.get("pnu"), rec.get("addr"), own_case=k.split("|")[0]))
+        rec["v"] = 4
         st[k] = rec
         if n % 200 == 0:
             net.save(path, st)

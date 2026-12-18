@@ -3,15 +3,15 @@ import os, re, time
 from . import net
 
 _H = {"X-Requested-With": "XMLHttpRequest", "Referer": "https://disco.re/", "Origin": "https://disco.re"}
-_sess = None
+_tl = __import__("threading").local()
 
 
 def _s():
-    global _sess
-    if _sess is None:
-        _sess = net.session()
-        _sess.get("https://disco.re/", timeout=30)      # 워밍 필수
-    return _sess
+    """스레드마다 세션 하나(curl_cffi 세션은 스레드 간 공유하지 않는다)."""
+    if getattr(_tl, "sess", None) is None:
+        _tl.sess = net.session()
+        _tl.sess.get("https://disco.re/", timeout=30)      # 워밍 필수
+    return _tl.sess
 
 
 def _get(path, host="https://disco.re", **params):
@@ -113,12 +113,23 @@ def recent_lots(code):
 
 
 def lot_sales(pnu, uuid):
-    """필지 매매 실거래 + 준공연도. 14일 캐시(주변 대체용 — 여러 물건이 같은 필지를 공유한다)."""
+    """필지 매매 실거래. 14일 캐시(주변 대체용 — 여러 물건이 같은 필지를 공유한다). 준공연도는 lot_year 로 따로."""
     path = os.path.join(_CDIR, "lots", pnu[:5], pnu + ".json")
     j = net.load(path)
     if j and (net.today() - __import__("datetime").date.fromisoformat(j["date"])).days < 14:
         return j
-    sh = short(pnu)
-    j = {"date": net.today().isoformat(), "yr": int(str(sh.get("const_year") or "0")[:4] or 0), "sales": sales(uuid)}
+    j = {"date": net.today().isoformat(), "sales": sales(uuid)}
     net.save(path, j)
     return j
+
+
+def lot_year(pnu):
+    """필지 준공연도(없으면 0). 조건에 맞는 거래가 있는 필지만 부른다."""
+    path = os.path.join(_CDIR, "lots", pnu[:5], pnu + ".json")
+    j = net.load(path) or {}
+    if "yr" not in j:
+        j["yr"] = int(str(short(pnu).get("const_year") or "0")[:4] or 0)
+        j.setdefault("date", net.today().isoformat())
+        j.setdefault("sales", [])
+        net.save(path, j)
+    return j["yr"]

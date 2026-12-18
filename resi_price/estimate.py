@@ -1,11 +1,13 @@
 """지번 주소 → 최근 N년 주거용 매매 실거래가(동일건물 → 면적환산 → 주변 대체)."""
 import datetime, re, statistics
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from . import net, geo, disco, molit
 
 TYPE_NM = {2: "연립다세대", 3: "아파트", 4: "오피스텔"}
 KIND = {"빌라": 2, "연립": 2, "다세대": 2, "연립다세대": 2, "아파트": 3, "오피스텔": 4}
 SOURCE = "molit"      # "disco" 면 국토부를 쓰지 않는다(일일 한도 회피). 주변 대체도 디스코 필지 실거래로 한다
+DISCO_THREADS = 5     # 디스코 필지 동시 조회 수
 DISCO_LOTS = 40       # 디스코 주변 대체에서 조회할 가까운 필지 수 상한
 STAGES = [(500, 5), (1000, 5), (1000, 10), (2000, 5), (2000, 10), (2000, None)]   # (반경 m, 연식 ±년)
 
@@ -109,18 +111,26 @@ def _nearby(g, typ, area, build_yr, cutoff, radius, notes):
                 except Exception as e:
                     notes.append("디스코 동별 목록 실패: %s" % str(e)[:60])
             out = []
-            for l in sorted(lots.values(), key=lambda l: l["dist"])[:DISCO_LOTS]:
+            near = sorted(lots.values(), key=lambda l: l["dist"])[:DISCO_LOTS]
+
+            def one(l):
                 try:
-                    j = disco.lot_sales(l["pnu"], l["uuid"])
+                    hit = [t for t in disco.lot_sales(l["pnu"], l["uuid"])["sales"]
+                           if not t["cancel"] and t["ymd"] >= cutoff and t["type"] == typ
+                           and room_class(t["ex"]) == rc and area * 0.8 <= t["ex"] <= area * 1.2]
+                    yr = disco.lot_year(l["pnu"]) if hit else 0
                 except Exception:
-                    continue
-                for t in j["sales"]:
-                    if t["cancel"] or t["ymd"] < cutoff or t["type"] != typ:
-                        continue
-                    if room_class(t["ex"]) == rc and area * 0.8 <= t["ex"] <= area * 1.2:
-                        a_ = l["address"].split()
-                        out.append({"region": " ".join(a_[:-1]), "jb": a_[-1] if a_ else "", "name": l["name"], "ex": t["ex"], "ymd": t["ymd"],
-                                    "amt": t["amt"], "floor": t["floor"], "yr": j["yr"], "deal": "", "dist": l["dist"]})
+                    return []
+                a_ = l["address"].split()
+                return [{"region": " ".join(a_[:-1]), "jb": a_[-1] if a_ else "", "name": l["name"], "ex": t["ex"], "ymd": t["ymd"],
+                         "amt": t["amt"], "floor": t["floor"], "yr": yr, "deal": "", "dist": l["dist"]} for t in hit]
+
+            with ThreadPoolExecutor(DISCO_THREADS) as ex:      # 가까운 순 10필지씩 동시 조회, 표본이 모이면 중단
+                for i in range(0, len(near), 10):
+                    for rows in ex.map(one, near[i:i + 10]):
+                        out += rows
+                    if len(out) >= 10 and (not build_yr or sum(1 for r in out if r["yr"] and abs(r["yr"] - build_yr) <= 5) >= 5):
+                        break
             memo["all"] = out
         return [r for r in memo["all"] if r["dist"] <= ring]
 

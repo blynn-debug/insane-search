@@ -123,7 +123,7 @@ EXCLUDE_CREDITOR = ["대부", "새마을금고", "농협", "수협", "신협", "
                     "소상공인자영업자새출발기금", "파이낸셜", "산림조합", "리드코프", "보험", "축협", "유동화", "한국주택금융공사", "신용보증", "상호신용금고", "재단법인"]
 
 
-def write(src, items, state, sheet="근저당 상세", suffix="_실거래가추정", all_cols=False, all_creditors=False):
+def write(src, items, state, sheet="근저당 상세", suffix="_실거래가추정", all_cols=False, all_creditors=False, case="전체"):
     wb = openpyxl.load_workbook(src)
     ws = wb[sheet]
     tank = net.load(os.path.join(net.CACHE, "batch", os.path.splitext(os.path.basename(src))[0] + "_tank.json"), {})
@@ -147,7 +147,9 @@ def write(src, items, state, sheet="근저당 상세", suffix="_실거래가추�
     n_all = len(data)
     if not all_creditors:
         data = [d for d in data if not any(w in re.sub(r"\s", "", str(d[5] or "")) for w in EXCLUDE_CREDITOR)]
-    print("근저당 상세 %d행 → 제외 키워드 적용 후 %d행" % (n_all, len(data)))
+    if case != "전체":                          # 경매(…타경…) / 공매(관리번호) 분리
+        data = [d for d in data if str(d[0] or "").startswith("공매") == (case == "공매")]
+    print("근저당 상세 %d행 → 제외 키워드·%s 적용 후 %d행" % (n_all, case, len(data)))
     print("남은 근저당권자 분류:", Counter(d[6] for d in data).most_common())
     first = {}
     for i, d in enumerate(data):
@@ -226,6 +228,11 @@ def write(src, items, state, sheet="근저당 상세", suffix="_실거래가추�
     for c in range(last + 1, ncol + 2):         # 지운 자리의 옛 너비 정보 제거
         ws.column_dimensions.pop(get_column_letter(c), None)
     ws.auto_filter.ref = "A1:%s%d" % (get_column_letter(last), len(data) + 1)
+    ws.freeze_panes = "A2"                     # 원본에 저장된 커서 위치(수천 행 아래)를 맨 위로 되돌린다
+    if ws.sheet_view.pane:
+        ws.sheet_view.pane.topLeftCell = "A2"
+    for sel in ws.sheet_view.selection:
+        sel.activeCell, sel.sqref = "A2", "A2"
     out = os.path.splitext(src)[0] + suffix + ".xlsx"
     wb.save(out)
     print("\n방식 분포(근저당 상세 행 기준):")
@@ -241,6 +248,7 @@ def main():
     ap.add_argument("--write-only", action="store_true")
     ap.add_argument("--all-cols", action="store_true", help="방식·신뢰·비고 등 숨긴 열까지 모두 남긴다")
     ap.add_argument("--all-creditors", action="store_true", help="금융·공공·대부 근저당권자 행도 남긴다")
+    ap.add_argument("--case", choices=["전체", "경매", "공매"], default="전체", help="경매(타경)만 / 공매만 / 전체")
     ap.add_argument("--suffix", default="_실거래가추정", help="결과 파일명 접미사")
     ap.add_argument("--shard", default="0/1", help="i/n — 남은 물건을 n등분해 i번째만(프로세스 여러 개로 나눠 돌릴 때)")
     ap.add_argument("--source", choices=["molit", "disco"], default="molit", help="disco = 국토부 없이 디스코만(일일 한도 회피)")
@@ -267,7 +275,7 @@ def main():
     for f in glob.glob(stem + "_disco*.json"):
         dz.update(net.load(f, {}))
     state = merged_state(net.load(main_path, {}), dz)
-    print("저장:", write(a.xlsx, items, state, suffix=a.suffix, all_cols=a.all_cols, all_creditors=a.all_creditors))
+    print("저장:", write(a.xlsx, items, state, suffix=a.suffix, all_cols=a.all_cols, all_creditors=a.all_creditors, case=a.case))
     left = sum(1 for k, i in items.items() if not i["skip"] and not (state.get(k) or {}).get("final"))
     print("남은 물건 %d건" % left)
 

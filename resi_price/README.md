@@ -24,6 +24,7 @@ py -3.14 -X utf8 -m resi_price.batch_xlsx "C:\경로\목록.xlsx" --sido 서울 
 (`--all-cols` 로 방식·신뢰·비고까지). 근저당권자 이름에 대부·새마을금고·농협·수협·신협·은행·한국자산관리공사·스탠다드·캐피탈·신탁·
 소상공인자영업자새출발기금·파이낸셜·산림조합·리드코프·보험·축협·유동화·한국주택금융공사·신용보증·상호신용금고·재단법인이 들어간 행은 뺀다
 (`batch_xlsx.EXCLUDE_CREDITOR`, `--all-creditors` 로 해제).
+`--case 경매` / `--case 공매` 로 경매(타경)와 공매(관리번호)를 따로 낼 수 있다.
 
 옵션: `--kind 빌라|아파트|오피스텔` `--radius 2000` `--years 2` `--ho` `--dong` `--json`
 파이썬에서는 `from resi_price import estimate; estimate("주소", area=29.4)`.
